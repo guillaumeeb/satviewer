@@ -26,13 +26,16 @@ docker compose up --build
 ```
 
 ### Production sur VM Linux / Scaleway (HTTPS automatique via Caddy)
-1. Copier `.env.example` vers `.env` et renseigner `SATVIEWER_DOMAIN` (votre nom de domaine DNS, ou `:80` pour un premier test par IP) ainsi que `SATVIEWER_CORS_ORIGINS`.
-2. Ouvrir les ports `80/TCP` et `443/TCP` dans le Security Group de la VM.
+1. Copier `.env.example` vers `.env` et renseigner `SATVIEWER_DOMAIN` :
+   - **Avec un domaine propre** : `SATVIEWER_DOMAIN=satviewer.mon-domaine.fr` (enregistrement DNS `A` pointant vers l'IP publique de la VM).
+   - **Sans domaine propre (avec l'IP publique Scaleway ex. `51.159.12.34`)** : utiliser `SATVIEWER_DOMAIN=51-159-12-34.sslip.io` — Caddy obtiendra automatiquement un vrai certificat HTTPS Let's Encrypt reconnu par tous les navigateurs.
+   - *(Ne pas laisser `:80`, qui désactive HTTPS, et ne pas préfixer par `https://`.)*
+2. Ouvrir les ports **`80/TCP`** (indispensable au challenge HTTP-01 Let's Encrypt + redirection) et **`443/TCP`** dans le Security Group Scaleway et le pare-feu local (`ufw`).
 3. Lancer la stack complète :
 ```bash
 cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml logs -f
+docker compose -f docker-compose.prod.yml logs -f caddy
 ```
 
 ## 3. Exécution des tests et vérifications qualité
