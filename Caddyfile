@@ -1,7 +1,23 @@
-# Remplacez SATVIEWER_DOMAIN dans .env par votre nom de domaine (ex. satviewer.exemple.fr)
-# pour activer automatiquement HTTPS Let's Encrypt.
-# Valeur par défaut ":80" pour tester en HTTP direct par IP avant configuration DNS.
-{$SATVIEWER_DOMAIN::80} {
+# ==============================================================================
+# Caddyfile — Reverse proxy HTTPS automatique pour SatViewer
+#
+# Cas 1 (Recommandé — HTTPS Let's Encrypt valide sans achat de domaine) :
+#   Dans `.env`, mettre : SATVIEWER_DOMAIN=<IP-AVEC-TIRETS>.sslip.io
+#   Exemple pour l'IP Scaleway 51.159.12.34 :
+#     SATVIEWER_DOMAIN=51-159-12-34.sslip.io
+#
+# Cas 2 (Domaine personnalisé — HTTPS Let's Encrypt valide) :
+#   Faire pointer l'enregistrement DNS A vers l'IP publique de la VM, puis :
+#     SATVIEWER_DOMAIN=satviewer.mon-domaine.fr
+#
+# Cas 3 (IP nue sans DNS — HTTPS auto-signé, avertissement navigateur) :
+#   Dans `.env`, mettre SATVIEWER_DOMAIN=:443 et décommenter `tls internal` ci-dessous.
+# ==============================================================================
+
+{$SATVIEWER_DOMAIN} {
+    # Décommenter uniquement pour le Cas 3 (HTTPS sur IP nue sans nom de domaine) :
+    # tls internal
+
     encode zstd gzip
 
     reverse_proxy satviewer:8000 {
