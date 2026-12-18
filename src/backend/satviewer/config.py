@@ -247,6 +247,19 @@ DEFAULT_EXAMPLES: list[ExamplePresetConfig] = [
 ]
 
 
+def _default_frontend_dir() -> Path:
+    """Résout le dossier frontend en mode éditable local ou installé dans site-packages (Docker)."""
+    candidates = (
+        Path(__file__).resolve().parents[2] / "frontend",
+        Path.cwd() / "src" / "frontend",
+        Path("/app/src/frontend"),
+    )
+    for candidate in candidates:
+        if (candidate / "index.html").exists():
+            return candidate
+    return candidates[0]
+
+
 class Settings(BaseSettings):
     """Paramètres d'exécution chargés depuis les variables d'environnement."""
 
@@ -293,9 +306,7 @@ class Settings(BaseSettings):
     aws_secret_access_key: str | None = None
     aws_s3_endpoint: str | None = None
 
-    frontend_dir: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parents[2] / "frontend"
-    )
+    frontend_dir: Path = Field(default_factory=_default_frontend_dir)
 
 
 def configure_gdal_env() -> None:
