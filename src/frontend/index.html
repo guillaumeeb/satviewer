@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SatViewer — Portail de visualisation de données satellites ARCO &amp; STAC</title>
+
+  <!-- MapLibre GL JS -->
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+  <!-- deck.gl (UMD bundle incluant MapboxOverlay & layers WebGL) -->
+  <script src="https://unpkg.com/deck.gl@9.0.35/dist.min.js"></script>
+
+  <!-- geotiff.js (lecture directe COG / DEM depuis le navigateur par HTTP Range Requests) -->
+  <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+
+  <!-- Apache Arrow (décodage binaire GeoArrow IPC côté navigateur) -->
+  <script src="https://cdn.jsdelivr.net/npm/apache-arrow@17.0.0/Arrow.es2015.min.js"></script>
+
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Zone 1 : Canevas cartographique 2D/3D plein écran -->
+    <main id="map-container">
+      <div id="map"></div>
+
+      <!-- Zone 4 : Barre d'outils flottante -->
+      <div id="top-toolbar" class="floating-toolbar" role="toolbar" aria-label="Outils cartographiques">
+        <div class="brand-pill">
+          <span class="brand-dot"></span>
+          <strong>SatViewer</strong>
+        </div>
+
+        <button id="btn-toggle-left" class="tool-btn active" title="Afficher/masquer le panneau STAC">STAC</button>
+        <button id="btn-toggle-right" class="tool-btn active" title="Afficher/masquer les couches">Couches</button>
+
+        <span class="toolbar-sep"></span>
+
+        <label class="toolbar-select-wrap" title="Fond cartographique">
+          <span>Fond</span>
+          <select id="basemap-select"></select>
+        </label>
+
+        <button id="btn-toggle-3d" class="tool-btn" title="Basculer entre vue 2D et relief 3D">3D</button>
+        <button id="btn-toggle-globe" class="tool-btn" title="Basculer projection Mercator / Globe">Globe</button>
+        <button id="btn-toggle-footprints" class="tool-btn active" title="Afficher ou masquer les emprises des images STAC sur la carte">Emprises</button>
+        <button id="btn-toggle-inspector" class="tool-btn" title="Inspecter pixels, altitude et attributs au clic">Inspecteur</button>
+        <button id="btn-draw-bbox" class="tool-btn" title="Définir une emprise BBOX sur la carte">BBOX</button>
+
+        <span class="toolbar-sep"></span>
+
+        <button id="btn-export-state" class="tool-btn" title="Exporter l'état de la vue (JSON)">Export</button>
+        <button id="btn-import-state" class="tool-btn" title="Importer un état de vue (JSON)">Import</button>
+        <input id="input-import-file" type="file" accept="application/json" hidden />
+        <button id="btn-open-settings" class="tool-btn" title="Catalogues personnalisés et credentials optionnels">Paramètres</button>
+      </div>
+
+      <!-- Panneau flottant d'inspection au clic -->
+      <aside id="inspector-card" class="floating-card hidden" aria-live="polite">
+        <div class="card-header">
+          <span>Inspection au point</span>
+          <button id="btn-close-inspector" class="icon-btn" title="Fermer">&times;</button>
+        </div>
+        <div id="inspector-body" class="card-body">
+          Cliquez sur la carte pour interroger les couches visibles.
+        </div>
+      </aside>
+
+      <!-- Toast notifications non bloquantes -->
+      <div id="toast-container" aria-live="assertive"></div>
+    </main>
+
+    <!-- Zone 2 : Panneau latéral gauche (Exemples, Recherche STAC, Chargement direct) -->
+    <aside id="left-panel" class="side-panel left-panel">
+      <div class="panel-tabs">
+        <button class="tab-btn active" data-tab="examples">Exemples</button>
+        <button class="tab-btn" data-tab="stac">STAC</button>
+        <button class="tab-btn" data-tab="osm-buildings">OSM 3D</button>
+        <button class="tab-btn" data-tab="direct">URL</button>
+      </div>
+
+      <!-- Onglet 1 : Exemples pré-configurés SC-01..SC-05 -->
+      <section id="tab-examples" class="tab-pane active">
+        <p class="panel-hint">
+          Scénarios de référence prêts à l'emploi (lecture directe navigateur privilégiée dès que CORS le permet) :
+        </p>
+        <div id="examples-list" class="card-list"></div>
+      </section>
+
+      <!-- Onglet 2 : Requête & Liste STAC -->
+      <section id="tab-stac" class="tab-pane">
+        <form id="stac-search-form" class="compact-form">
+          <label>
+            Catalogue STAC
+            <select id="stac-catalog-select"></select>
+          </label>
+          <label>
+            Collection
+            <select id="stac-collection-select">
+              <option value="">(Toutes / chargement...)</option>
+            </select>
+          </label>
+          <div class="form-row-2">
+            <label>
+              Début
+              <input id="stac-date-start" type="date" />
+            </label>
+            <label>
+              Fin
+              <input id="stac-date-end" type="date" />
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label>
+              Nuages max (%)
+              <input id="stac-cloud-max" type="number" min="0" max="100" value="20" />
+            </label>
+            <label>
+              Limite
+              <input id="stac-limit" type="number" min="1" max="50" value="15" />
+            </label>
+          </div>
+          <label class="checkbox-row">
+            <input id="stac-use-viewport" type="checkbox" checked />
+            Filtrer sur l'emprise courante de la carte
+          </label>
+          <details class="advanced-box">
+            <summary>Filtre avancé CQL2 (JSON optionnel)</summary>
+            <textarea id="stac-cql2" rows="3" placeholder='{"op":"<=","args":[{"property":"eo:cloud_cover"},15]}'></textarea>
+          </details>
+          <div class="form-actions">
+            <button type="submit" class="primary-btn" id="btn-stac-search">Rechercher STAC</button>
+          </div>
+        </form>
+
+        <div id="stac-results-meta" class="results-meta"></div>
+        <div id="stac-selection-bar" class="selection-bar hidden">
+          <div class="selection-bar-row">
+            <button type="button" class="mini-btn" id="btn-stac-select-all">Tout cocher</button>
+            <button type="button" class="mini-btn" id="btn-stac-clear-selection">Décocher</button>
+            <button type="button" class="mini-btn" id="btn-stac-clear-footprints">Effacer emprises</button>
+          </div>
+          <div class="selection-bar-row">
+            <select id="stac-mosaic-sort" title="Priorité de recouvrement de la mosaïque">
+              <option value="cloud_asc">Priorité : nuages min</option>
+              <option value="date_desc">Priorité : plus récent</option>
+              <option value="selection_order">Priorité : ordre sélection</option>
+            </select>
+            <button type="button" class="primary-btn mini-primary" id="btn-create-mosaic" disabled>
+              Afficher mosaïque (0)
+            </button>
+          </div>
+        </div>
+        <div id="stac-results-list" class="results-list"></div>
+        <div id="stac-pagination" class="pagination-bar hidden">
+          <button type="button" id="btn-stac-prev" class="secondary-btn" disabled>&larr; Précédent</button>
+          <span id="stac-page-indicator" class="page-indicator">Page 1</span>
+          <button type="button" id="btn-stac-next" class="secondary-btn" disabled>Suivant &rarr;</button>
+        </div>
+      </section>
+
+      <!-- Onglet 3 : Bâtiments OSM / Overture Maps (GeoParquet 1.1 -> GeoArrow) -->
+      <section id="tab-osm-buildings" class="tab-pane">
+        <p class="panel-hint">
+          Charge les bâtiments <strong>OSM / Overture Maps</strong> au format <strong>GeoParquet 1.1</strong>
+          (pruning spatial + flux binaire GeoArrow → deck.gl, extrusion 3D sur <code>height</code>).
+        </p>
+
+        <div class="sub-card" style="margin:0">
+          <div class="sub-card-title"><span>Accès rapide (zoom + chargement)</span></div>
+          <div class="quick-cities-grid">
+            <button type="button" class="mini-btn btn-osm-city" data-city="Toulouse" data-bbox="1.36,43.54,1.53,43.66">Toulouse</button>
+            <button type="button" class="mini-btn btn-osm-city" data-city="Paris" data-bbox="2.25,48.815,2.415,48.902">Paris</button>
+            <button type="button" class="mini-btn btn-osm-city" data-city="Chamonix" data-bbox="6.825,45.885,6.920,45.955">Chamonix</button>
+            <button type="button" class="mini-btn btn-osm-city" data-city="Lyon" data-bbox="4.785,45.710,4.910,45.800">Lyon</button>
+          </div>
+        </div>
+
+        <form id="osm-buildings-form" class="compact-form">
+          <div class="form-row-2">
+            <label>
+              Limite bâtiments
+              <input id="osm-limit" type="number" min="100" max="250000" step="5000" value="100000" />
+            </label>
+            <label>
+              Hauteur min (m)
+              <input id="osm-min-height" type="number" min="0" max="500" step="1" placeholder="Toutes" />
+            </label>
+          </div>
+          <label>
+            Coloration initiale
+            <select id="osm-color-field">
+              <option value="height">Par hauteur (height)</option>
+              <option value="class">Par classe (class)</option>
+              <option value="subtype">Par sous-type (subtype)</option>
+              <option value="">Couleur uniforme</option>
+            </select>
+          </label>
+          <label class="checkbox-row">
+            <input id="osm-extrude-3d" type="checkbox" checked />
+            Extrusion 3D automatique (en mètres réels)
+          </label>
+          <button type="submit" class="primary-btn" id="btn-load-osm-buildings">
+            Charger les bâtiments de la zone visible
+          </button>
+        </form>
+
+        <div id="osm-buildings-status" class="item-meta"></div>
+      </section>
+
+      <!-- Onglet 4 : Chargement direct par URL -->
+      <section id="tab-direct" class="tab-pane">
+        <form id="direct-url-form" class="compact-form">
+          <label>
+            Type de ressource
+            <select id="direct-kind-select">
+              <option value="cog">COG (Cloud Optimized GeoTIFF)</option>
+              <option value="zarr">Zarr / GeoZarr / EOPF</option>
+              <option value="geoparquet">GeoParquet (GeoArrow)</option>
+              <option value="dem">MNT 3D (COG Élévation)</option>
+              <option value="stac-item">Item STAC (JSON)</option>
+            </select>
+          </label>
+          <label>
+            URL HTTPS ou S3
+            <input id="direct-url-input" type="url" placeholder="https://..." required />
+          </label>
+          <label>
+            Nom de la couche (optionnel)
+            <input id="direct-name-input" type="text" placeholder="Ma couche satellite" />
+          </label>
+          <label class="checkbox-row">
+            <input id="direct-prefer-browser" type="checkbox" checked />
+            Lire en direct depuis le navigateur si possible
+          </label>
+          <button type="submit" class="primary-btn">Charger la ressource</button>
+        </form>
+      </section>
+    </aside>
+
+    <!-- Zone 3 : Panneau latéral droit (Gestionnaire de couches, Symbologie & 3D) -->
+    <aside id="right-panel" class="side-panel right-panel">
+      <div class="panel-header">
+        <div class="panel-header-left">
+          <h2>Couches actives</h2>
+          <span id="layers-count-badge" class="badge">0</span>
+        </div>
+        <button id="btn-clear-layers" class="mini-btn btn-danger-outline" title="Supprimer toutes les couches affichées" disabled>
+          RAZ couches
+        </button>
+      </div>
+
+      <!-- Contrôles 3D / MNT -->
+      <section id="terrain-controls" class="sub-card">
+        <div class="sub-card-title">
+          <span>Relief 3D (MNT)</span>
+          <label class="switch-inline">
+            <input id="chk-terrain-enabled" type="checkbox" />
+            Actif
+          </label>
+        </div>
+        <div class="compact-form">
+          <label>
+            Exagération verticale : <strong id="lbl-exaggeration">1.5x</strong>
+            <input id="rng-exaggeration" type="range" min="0.5" max="5.0" step="0.1" value="1.5" />
+          </label>
+          <label class="checkbox-row">
+            <input id="chk-hillshade" type="checkbox" checked />
+            Ombrage topographique (Hillshade)
+          </label>
+        </div>
+      </section>
+
+      <!-- Liste des couches -->
+      <div id="layers-list" class="layers-list">
+        <div class="empty-state">Aucune couche ARCO chargée. Choisissez un exemple ou lancez une recherche STAC.</div>
+      </div>
+
+      <!-- Éditeur de symbologie de la couche sélectionnée -->
+      <section id="symbology-panel" class="sub-card hidden">
+        <div class="sub-card-title">
+          <span id="symbology-layer-title">Symbologie</span>
+          <span id="symbology-mode-badge" class="badge badge-direct">Direct JS</span>
+        </div>
+        <div id="symbology-content" class="compact-form"></div>
+      </section>
+    </aside>
+
+    <!-- Zone 5 : Bandeau inférieur permanent de statut & statistiques de latence (<= 36px) + Tiroir -->
+    <footer id="telemetry-footer" class="telemetry-footer">
+      <!-- Tiroir détaillé dépliable vers le haut (<= 220px) -->
+      <div id="telemetry-drawer" class="telemetry-drawer hidden">
+        <div class="drawer-header">
+          <strong>Détail des performances par couche / source</strong>
+          <div class="drawer-actions">
+            <span id="telemetry-last-error" class="last-error-text"></span>
+            <button id="btn-telemetry-reset" class="mini-btn" title="Remettre tous les compteurs à zéro">Réinitialiser</button>
+            <button id="btn-telemetry-collapse" class="mini-btn">Replier &#9662;</button>
+          </div>
+        </div>
+        <div class="drawer-table-wrap">
+          <table class="telemetry-table">
+            <thead>
+              <tr>
+                <th>Source / Couche</th>
+                <th>Format</th>
+                <th>Mode</th>
+                <th>Req.</th>
+                <th>Moy (ms)</th>
+                <th>P95 (ms)</th>
+                <th>Backend (ms)</th>
+                <th>Cache Hit</th>
+                <th>Overview</th>
+                <th>Erreurs</th>
+              </tr>
+            </thead>
+            <tbody id="telemetry-table-body">
+              <tr><td colspan="10" class="muted-cell">Aucune activité réseau enregistrée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Barre compacte permanente (hauteur fixe 34px <= 36px) -->
+      <div id="status-bar" class="status-bar">
+        <div class="status-group status-geo">
+          <span id="stat-coords" title="Position du curseur">Lat —, Lon —</span>
+          <span class="stat-sep">|</span>
+          <span id="stat-zoom" title="Niveau de zoom courant">z —</span>
+        </div>
+
+        <div class="status-group status-metrics">
+          <span class="metric-pill" title="Dernière requête STAC (moyenne 20 dernières)">
+            STAC: <strong id="stat-stac">—</strong>
+          </span>
+          <span class="metric-pill" title="Temps de chargement tuiles ARCO (moyenne / P95 sur 100 tuiles)">
+            Tuiles: <strong id="stat-tiles">—</strong>
+          </span>
+          <span class="metric-pill" title="Temps complet de chargement de la vue jusqu'à idle">
+            Vue: <strong id="stat-view">—</strong>
+          </span>
+          <span class="metric-pill" title="Taux de succès cache backend (X-Cache: HIT)">
+            Cache: <strong id="stat-cache">—</strong>
+          </span>
+          <span class="metric-pill" title="Part de requêtes lues en direct par le navigateur">
+            Direct: <strong id="stat-direct">—</strong>
+          </span>
+          <span class="metric-pill" title="Volume estimé transféré">
+            Vol: <strong id="stat-bytes">0 Ko</strong>
+          </span>
+          <span class="metric-pill" title="Requêtes actives en cours">
+            En cours: <strong id="stat-inflight">0</strong>
+          </span>
+          <span class="metric-pill" id="stat-errors-pill" title="Erreurs réseau / HTTP sur la session">
+            Err: <strong id="stat-errors">0</strong>
+          </span>
+        </div>
+
+        <div class="status-group status-actions">
+          <button id="btn-telemetry-reset-inline" class="mini-btn" title="Réinitialiser les statistiques">RAZ</button>
+          <button id="btn-telemetry-toggle" class="mini-btn" title="Afficher/masquer le détail par couche">Détails &#9652;</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Modale Paramètres (Catalogues personnalisés & Credentials optionnels de session) -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card">
+      <div class="card-header">
+        <h3 id="settings-title">Paramètres — Catalogues &amp; Credentials optionnels</h3>
+        <button id="btn-close-settings" class="icon-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <section class="sub-card">
+          <h4>Ajouter un catalogue STAC personnalisé</h4>
+          <form id="custom-catalog-form" class="compact-form">
+            <label>
+              URL du catalogue STAC (API ou statique)
+              <input id="custom-catalog-url" type="url" placeholder="https://example.org/stac/v1" required />
+            </label>
+            <button type="submit" class="primary-btn">Inspecter et ajouter</button>
+          </form>
+        </section>
+
+        <section class="sub-card">
+          <h4>Credentials optionnels de session (mémoire serveur uniquement, TTL 2h)</h4>
+          <p class="panel-hint" id="auth-status-summary">Statut : vérification...</p>
+          <form id="credentials-form" class="compact-form">
+            <label>
+              Planetary Computer Subscription Key (optionnel)
+              <input id="cred-pc-key" type="password" autocomplete="off" />
+            </label>
+            <label>
+              Copernicus CDSE Access Token OAuth2 (optionnel)
+              <input id="cred-cdse-token" type="password" autocomplete="off" />
+            </label>
+            <div class="form-row-2">
+              <label>
+                S3 Access Key (optionnel)
+                <input id="cred-s3-key" type="password" autocomplete="off" />
+              </label>
+              <label>
+                S3 Secret Key (optionnel)
+                <input id="cred-s3-secret" type="password" autocomplete="off" />
+              </label>
+            </div>
+            <label>
+              S3 Endpoint personnalisé (optionnel)
+              <input id="cred-s3-endpoint" type="url" placeholder="https://eodata.dataspace.copernicus.eu" />
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="primary-btn">Enregistrer pour la session</button>
+              <button type="button" id="btn-clear-creds" class="secondary-btn">Purger la session</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

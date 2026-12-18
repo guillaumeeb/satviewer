@@ -1,0 +1,12 @@
+site_name: SatViewer — Portail de visualisation de données satellites
+site_description: Documentation du visualisateur 2D/3D de données satellites ARCO (COG, Zarr/GeoZarr, GeoParquet) et catalogues STAC.
+docs_dir: .
+site_dir: ../site
+theme:
+  name: material
+  language: fr
+nav:
+  - Accueil: index.md
+  - Installation & Démarrage: installation.md
+  - Guide utilisateur: guide-utilisateur.md
+  - Référence API & Direct-First: api.md

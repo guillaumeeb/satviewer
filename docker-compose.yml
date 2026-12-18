@@ -1,0 +1,11 @@
+services:
+  satviewer:
+    build: .
+    container_name: satviewer-portal
+    ports:
+      - "8000:8000"
+    environment:
+      - SATVIEWER_HOST=0.0.0.0
+      - SATVIEWER_PORT=8000
+      - SATVIEWER_LOG_LEVEL=INFO
+    restart: unless-stopped

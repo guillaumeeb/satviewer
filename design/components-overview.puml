@@ -1,0 +1,90 @@
+@startuml
+title Architecture des composants — Portail de visualisation de données satellites
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+package "Frontend Web (ES Modules natif + MapLibre + deck.gl)" {
+  [App Controller\n(Exemples, STAC paginé,\nOSM 3D, Layers, SWIR/NDSI)] as AppStore
+  [Direct ARCO Engine\n(cog-direct://, dem-direct://,\nsat-tile://, GeoArrow/WKB)] as DirectArco
+  [StatusBar & Telemetry Drawer\n(Bas d'écran <= 36px)] as StatusBar
+  [MapEngine 2D/3D\n(MapLibre 512px WebP + deck.gl\nEmprises & Bâtiments OSM 3D)] as MapEngine
+  [API Client Direct-First\n& AbortManager] as ApiClient
+  [TelemetryCollector\n(Moy/P95, Cache, Direct %, Idle)] as Telemetry
+
+  interface "IMapController" as IMap
+  interface "ITelemetryFeed" as ITel
+
+  MapEngine -up- IMap
+  Telemetry -up- ITel
+
+  AppStore --> IMap
+  AppStore --> ApiClient
+  AppStore --> StatusBar
+  StatusBar --> ITel
+  MapEngine --> DirectArco : protocoles directs / tuiles
+  DirectArco --> ApiClient : repli backend & session
+  DirectArco --> Telemetry : timings, X-Cache, mode Direct
+  MapEngine --> Telemetry : événements dataloading / idle
+  ApiClient --> Telemetry : timings STAC/GeoArrow, erreurs
+}
+
+package "Backend Python >= 3.10 (FastAPI + Uvicorn)" {
+  interface "REST API /api/v1/*\n(+ Server-Timing, X-Cache)" as RestAPI
+
+  [API Routers\n(catalogs, tiles, vectors,\nmosaics, presets, session)] as Routers
+  [Catalogs Service\n(STAC Connectors + next_link)] as Catalogs
+  [Mosaics Service\n(Async Batched Mosaics)] as Mosaics
+  [ARCO Engine\n(COG Pool, Zarr v2/v3 Sharded,\nGeoParquet + Overture OSM 3D,\nDEM Terrarium)] as Arco
+  [Security & Credentials\n(SSRF Guard, Session Vault,\nTLS/CA ASCII Bootstrap)] as Security
+  [Infra\n(CacheStore LRU, Telemetry MW,\nStructured Logging)] as Infra
+
+  interface "CatalogConnector\n(Protocol)" as ICat
+  interface "RasterReader\n(Protocol)" as IRaster
+  interface "VectorReader\n(Protocol)" as IVec
+  interface "CacheStore\n(Protocol)" as ICache
+
+  RestAPI -down- Routers
+  Catalogs -up- ICat
+  Arco -up- IRaster
+  Arco -up- IVec
+  Infra -up- ICache
+
+  Routers --> ICat
+  Routers --> Mosaics
+  Routers --> IRaster
+  Routers --> IVec
+  Routers --> Security
+  Routers --> Infra
+
+  Mosaics --> ICat : résolution / signature assets
+  Mosaics --> IRaster : lecture & rendu tuiles
+  Mosaics --> ICache
+
+  Catalogs --> Security : validation URL & credentials
+  Catalogs --> ICache
+
+  Arco --> Security : validation URL & credentials
+  Arco --> ICache
+}
+
+cloud "Services externes & Stockage Objet" {
+  [AWS Element84\nEarth Search STAC] as E84
+  [Microsoft Planetary Computer\nSTAC + SAS API] as MPC
+  [Copernicus CDSE &\nEOPF GeoZarr v3 STAC] as CDSE
+  [Overture Maps STAC\n(OSM Buildings GeoParquet 1.1)] as Overture
+  [Stockage Objet ARCO\n(HTTP/S3/Azure Blob:\nCOG, Zarr v3, GeoParquet)] as ObjStore
+  [Fonds cartographiques\n(OSM, Esri, Topo, Carto)] as Basemaps
+}
+
+ApiClient --> RestAPI : HTTP/JSON, WebP/PNG,\nGeoArrow IPC
+ApiClient --> E84 : STAC Direct (CORS)
+DirectArco --> ObjStore : COG/DEM Direct (CORS)
+MapEngine --> Basemaps : XYZ / Vector styles
+Catalogs --> E84 : STAC API
+Catalogs --> MPC : STAC API + SAS Token
+Catalogs --> CDSE : STAC API (+ OAuth2 opt.)
+Arco --> Overture : Index 512 partitions STAC
+Arco --> ObjStore : HTTP Range / Shards / RowGroups
+@enduml

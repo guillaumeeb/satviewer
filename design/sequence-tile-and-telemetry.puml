@@ -1,0 +1,52 @@
+@startuml
+title Séquence — Requête STAC, Tuilage ARCO (Overviews + Cache) et Télémétrie
+
+skinparam shadowing false
+
+actor Utilisateur as User
+participant "UI / MapEngine\n(MapLibre + deck.gl)" as UI
+participant "ApiClient &\nTelemetryCollector" as Client
+participant "TelemetryMiddleware\n(FastAPI)" as MW
+participant "Catalogs / ARCO\nService" as Core
+participant "CacheStore\n(LRU + TTL)" as Cache
+participant "STAC / Stockage Objet\n(S3 / HTTP / Azure)" as Remote
+
+== 1. Requête STAC ==
+User -> UI : Lance recherche STAC (bbox, dates)
+UI -> Client : searchStac(query) [AbortController]
+Client -> Client : inFlight++, t0 = now()
+Client -> MW : POST /api/v1/catalogs/search
+MW -> Core : connector.search(query)
+Core -> Cache : get(search_key)
+alt Cache MISS
+  Core -> Remote : POST /search (STAC API)
+  Remote --> Core : FeatureCollection (dt_upstream)
+  Core -> Cache : set(search_key, result, ttl=120s)
+end
+Core --> MW : result + upstream_ms + cache=MISS
+MW --> Client : 200 JSON\nServer-Timing: app;dur=..., upstream;dur=...\nX-Cache: MISS
+Client -> Client : inFlight--, enregistre latence STAC\n(moyenne 20 dernières)
+Client --> UI : Affiche emprises + met à jour Bandeau Bas
+
+== 2. Tuilage ARCO avec Overviews & Télémétrie ==
+UI -> Client : Charge tuile COG/Zarr (z, x, y)
+Client -> Client : inFlight++, démarre chrono Vue (jusqu'à MapLibre idle)
+Client -> MW : GET /api/v1/cog/tiles/{z}/{x}/{y}.png
+MW -> Core : read_tile(url, z, x, y, params)
+Core -> Cache : get(tile_key)
+alt Cache HIT
+  Cache --> Core : bytes PNG + overview_level
+  Core --> MW : cache=HIT, upstream_ms=0
+else Cache MISS
+  Core -> Remote : HTTP Range Request (overview adapté au zoom z)
+  Remote --> Core : blocs / chunks partiels (dt_upstream)
+  Core -> Core : reprojection + colormap + alpha nodata
+  Core -> Cache : set(tile_key, bytes, ttl=600s)
+  Core --> MW : cache=MISS, overview_level, upstream_ms
+end
+MW --> Client : 200 image/png\nServer-Timing: app;dur=..., upstream;dur=...\nX-Cache: HIT|MISS\nX-Overview-Level: 2
+Client -> Client : inFlight--, maj Moy/P95 (100 tuiles),\nHit %, volume Ko/Mo
+UI -> Client : événement MapLibre "idle"
+Client -> Client : fige temps complet de chargement de la Vue
+Client --> UI : Rafraîchit Bandeau Bas & Tiroir Détaillé
+@enduml
