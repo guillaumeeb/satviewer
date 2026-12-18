@@ -20,8 +20,19 @@ La documentation interactive OpenAPI/Swagger est disponible sur `http://127.0.0.
 
 ## 2. Démarrage via Docker
 
+### Développement / test local (`http://localhost:8000`)
 ```bash
 docker compose up --build
+```
+
+### Production sur VM Linux / Scaleway (HTTPS automatique via Caddy)
+1. Copier `.env.example` vers `.env` et renseigner `SATVIEWER_DOMAIN` (votre nom de domaine DNS, ou `:80` pour un premier test par IP) ainsi que `SATVIEWER_CORS_ORIGINS`.
+2. Ouvrir les ports `80/TCP` et `443/TCP` dans le Security Group de la VM.
+3. Lancer la stack complète :
+```bash
+cp .env.example .env
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml logs -f
 ```
 
 ## 3. Exécution des tests et vérifications qualité
