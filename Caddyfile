@@ -1,0 +1,18 @@
+# Remplacez SATVIEWER_DOMAIN dans .env par votre nom de domaine (ex. satviewer.exemple.fr)
+# pour activer automatiquement HTTPS Let's Encrypt.
+# Valeur par défaut ":80" pour tester en HTTP direct par IP avant configuration DNS.
+{$SATVIEWER_DOMAIN::80} {
+    encode zstd gzip
+
+    reverse_proxy satviewer:8000 {
+        flush_interval -1
+        transport http {
+            read_timeout 120s
+        }
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+}
